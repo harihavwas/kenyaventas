@@ -117,6 +117,14 @@ main{min-width:0}
 .tbl tr:last-child td{border-bottom:0}
 .tbl code,code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;background:var(--blue-soft);padding:1px 5px;border-radius:4px;color:var(--head)}
 .req{font-weight:700;color:var(--orange-deep)}
+.epin-pre{margin:6px 0 0;padding:12px 14px;background:var(--bg);border:1px solid var(--line);border-radius:8px;overflow-x:auto;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;line-height:1.7;cursor:pointer;white-space:pre-wrap;word-break:break-all}
+.epin-in{width:100%;box-sizing:border-box;margin-top:6px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;resize:vertical}
+.epin-in:focus{outline:none;border-color:var(--orange)}
+.epin-grid{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:18px;margin-top:18px}
+.epin-grid .tbl table{min-width:0}
+@media (max-width:900px){.epin-grid{grid-template-columns:1fr}}
+.ok-mark{font-weight:700;color:var(--go,#1a7f4b)}
+
 /* simulator */
 .sim{display:grid;grid-template-columns:minmax(0,340px) minmax(0,1fr);gap:24px;align-items:start}
 .controls{padding:20px}
@@ -278,7 +286,7 @@ const FLOWS={
    S.invoice,
    {t:"Auto GRN",s:"Delivery completed",auto:1,who:"System",status:"Completed",sys:["ARM","ERP"],what:["GRN completes automatically and delivery is marked Completed","Inventory movement posted to ERP"],rules:[],fail:[]},
    {t:"Activation",s:"NGVS, OTP",who:"Admin, distributor, supply chain or sales user",status:"Active",sys:["POS","NGVS"],what:["Enter the order ID or a serial range","An OTP goes to the customer's masked mobile number","Ventas calls NGVS (XML over HTTP); code 0 with a task ID means activated","ePINs become Active, a download link is created, and SMS and email are sent"],rules:["Uses the Ericsson (E///) voucher APIs"],fail:["No reply in 30 s: retry every 30 s, up to 4 times","Still no reply: ePINs go back to Sold"]},
-   {t:"Download",s:"OTP, 10k per file",who:"Distributor",status:"Downloaded",sys:["POS"],what:["Open the download link or the download menu","Select the order line","Enter the OTP sent by SMS or email","Download files of up to 10,000 PINs each"],rules:["PINs are decrypted on the fly and never stored","The file is a PGP-encrypted .txt","Each file can be downloaded a set number of times, usually 3","No more than 500k per denomination"],fail:["Misallocated serials trigger blocking or deactivation"]}],
+   {t:"Download",s:"OTP, 10k per file",who:"Distributor",status:"Downloaded",sys:["POS"],what:["Open the download link or the download menu","Select the order line","Enter the OTP sent by SMS or email","Download files of up to 10,000 PINs each"],rules:["PINs are decrypted on the fly and never stored","The file is a PGP-encrypted .txt with one sdpvouc_kcell.scratch1.create line per PIN (see Download file format below)","Each file can be downloaded a set number of times, usually 3","No more than 500k per denomination"],fail:["Misallocated serials trigger blocking or deactivation"]}],
   fields:[["Buyer / Seller","As physical orders",1,""],["Product Type","EPIN",0,""],["Bill To","Billable account",1,""],["Total Quantity","Quantity per product",1,""],["Ship To","Multiple addresses allowed",1,""],["Order Line ID (download)","Line per denomination",1,"Drives serial range and quantity"],["OTP (download)","Sent by SMS or email",1,"Required for every download"]]},
  evd:{title:"Virtual – EVD / eRCV",lead:"Electronic top-up stock. After Finance approval the system either moves balance through Pretups, or only records revenue for transfers the partner already made.",
   steps:[clone(S.create,{s:"Balance Transfer or Revenue Capture",what:["Pick the partner and the EVD product","Choose the order type: Balance Transfer (default) or Revenue Capture","Enter the quantity, review and submit"],rules:["Balance Transfer = Individual option; Revenue Capture = Corporate option"]}),S.balance,
@@ -290,7 +298,7 @@ const FLOWS={
 const PROCS={
  returns:{title:"Primary sales return",lead:"Partners return physical products or ePINs against the original order and invoice. EVD cannot be returned.",
   steps:[{t:"Find the order",s:"Order or invoice ID",who:"Authorized user",status:"–",sys:["POS"],what:["Search by order ID or invoice ID","Open More Info and choose Return Order"],rules:["The original invoice reference is mandatory","Several returns can be placed against one invoice while items remain"],fail:[]},
-   {t:"Capture items",s:"Saleable or Damaged",who:"Authorized user",status:"Submitted",sys:["POS","ARM"],what:["Enter or scan one or more asset IDs","Mark each as Saleable or Damaged","Review the cart and submit"],rules:["Return eligibility follows each item's return policy"],fail:["Nothing returnable: the system shows an error","Each asset's status is validated and shown"]},
+   {t:"Capture items",s:"Saleable or Damaged",who:"Authorized user",status:"Submitted",sys:["POS","ARM"],what:["Enter or scan one or more asset IDs","Mark each as Saleable or Damaged","Review the cart and submit"],rules:["Return eligibility follows each item's return policy","Returned ePINs are identified by serial number, the senum value in the download file"],fail:["Nothing returnable: the system shows an error","Each asset's status is validated and shown"]},
    {t:"Approval",s:"Where the OpCo requires it",who:"OpCo finance and ACE finance",status:"Approved",sys:["ROM","CPM"],what:["Approve, reject or cancel"],rules:[],fail:["A rejected return is cancelled"]},
    {t:"Allocation and GRN",s:"Automatic",auto:1,who:"System",status:"Received",sys:["ARM"],what:["Stock comes back automatically and inventory status is updated","Damaged vouchers are flagged on the voucher server"],rules:[],fail:[]},
    {t:"Return invoice",s:"Refund, RA, ERP",who:"System",status:"Completed",sys:["POS","RA","ERP"],what:["Return invoice with the reference invoice number and refund amount","Uploaded to RA where applicable, with QR code","Posted to ERP; partner notified by SMS and email"],rules:["A credit note for the refund is planned but not yet specified"],fail:[]}],
@@ -381,13 +389,67 @@ V.overview=()=>{
  document.querySelectorAll("[data-go]").forEach(b=>b.onclick=()=>show(b.dataset.go));
  document.querySelectorAll(".cellbtn").forEach(b=>b.onclick=()=>show(b.dataset.flow,stepIndex[b.dataset.flow][b.dataset.step]));
 };
+
+/* ---------- ePIN download file format ---------- */
+const EPIN_SAMPLE=`sdpvouc_kcell.scratch1.create,end_date="18/06/2029",pin="84574",scnum="470437425",senum="1801500147393",SCRPREF="CELEPN0250",SUSP_F="0";
+sdpvouc_kcell.scratch1.create,end_date="18/06/2029",pin="87093",scnum="388748330",senum="1801500147394",SCRPREF="CELEPN0250",SUSP_F="0";`;
+const EPIN_DENOMS=[10,20,50,100,250,500,1000,10000];
+const scrpref=a=>"CELEPN0"+String(a).padStart(3,"0");
+const prefAmount=p=>{const m=/^CELEPN0(\d+)$/.exec(p||"");return m?Number(m[1]):null;};
+function epinParse(line){
+ const t=line.trim();if(!t)return null;
+ const kv={};t.replace(/(\w+)="([^"]*)"/g,(_,k,v)=>{kv[k]=v;});
+ const issues=[];
+ if(!/^sdpvouc_kcell\.scratch1\.create,/.test(t))issues.push("Line should start with sdpvouc_kcell.scratch1.create,");
+ if(!/;\s*$/.test(t))issues.push("Line should end with ;");
+ if(!/^\d{9}$/.test(kv.scnum||""))issues.push("scnum should be 9 digits");
+ if(!/^\d{5}$/.test(kv.pin||""))issues.push("pin should be 5 digits");
+ if(!kv.senum)issues.push("senum (serial number) is missing");
+ if(!/^\d{2}\/\d{2}\/\d{4}$/.test(kv.end_date||""))issues.push("end_date should be DD/MM/YYYY");
+ const amt=prefAmount(kv.SCRPREF);if(amt==null)issues.push("SCRPREF should look like CELEPN0 followed by the amount");
+ return {kv,amt,pinFull:(kv.scnum||"")+(kv.pin||""),issues};
+}
+function epinFormat(){
+ const host=document.createElement("div");
+ host.innerHTML=`<section class="block" id="epinFmt"><h2>Download file format</h2>
+ <p class="lead" style="margin-bottom:14px">After the primary sale is activated, the distributor downloads a .txt file with one line per ePIN. Each line splits the PIN in two and carries the serial number, expiry date and denomination.</p>
+ <div class="card detail accent-o"><h3>Sample file</h3>
+  <pre class="code epin-pre">${esc(EPIN_SAMPLE)}</pre>
+  <p class="note">Click a line, or paste your own, to decode it.</p>
+  <textarea class="epin-in" id="epinIn" rows="3" spellcheck="false" aria-label="ePIN download line">${esc(EPIN_SAMPLE.split("\n")[0])}</textarea>
+  <div id="epinOut" aria-live="polite"></div></div>
+ <div class="epin-grid">
+  <div class="tbl card"><table><tr><th>Field</th><th>What it holds</th><th>Sample</th></tr>
+   <tr><td><code>scnum</code></td><td>First 9 digits of the PIN</td><td><code>470437425</code></td></tr>
+   <tr><td><code>pin</code></td><td>Last 5 digits of the PIN</td><td><code>84574</code></td></tr>
+   <tr><td><strong>Actual PIN</strong></td><td>scnum followed by pin, 14 digits</td><td><code>47043742584574</code></td></tr>
+   <tr><td><code>senum</code></td><td>Serial number</td><td><code>1801500147393</code></td></tr>
+   <tr><td><code>end_date</code></td><td>Expiry date, DD/MM/YYYY</td><td><code>18/06/2029</code></td></tr>
+   <tr><td><code>SCRPREF</code></td><td>Denomination code (see the next table)</td><td><code>CELEPN0250</code></td></tr>
+   <tr><td><code>SUSP_F</code></td><td>Suspend flag</td><td><code>0</code></td></tr></table></div>
+  <div class="tbl card"><table><tr><th>Amount (KES)</th><th>SCRPREF</th></tr>
+   ${EPIN_DENOMS.map(a=>`<tr><td>${a.toLocaleString("en-US")}${a===250?' <span class="note">(from sample file)</span>':''}</td><td><code>SCRPREF="${scrpref(a)}"</code></td></tr>`).join("")}</table></div>
+ </div>
+ <p class="note">Pattern: <code>CELEPN0</code> followed by the amount, padded to at least 3 digits. So 10 is CELEPN0010, 250 is CELEPN0250 and 1000 is CELEPN01000.</p></section>`;
+ $("#view").appendChild(host.firstElementChild);
+ const inp=$("#epinIn"),out=$("#epinOut");
+ const draw=()=>{const lines=inp.value.split(/\n/).filter(l=>l.trim());
+  if(!lines.length){out.innerHTML='<p class="note">Paste a line to decode it.</p>';return;}
+  out.innerHTML=`<div class="tbl" style="margin-top:12px"><table><tr><th>#</th><th>Actual PIN</th><th>Serial number</th><th>Denomination</th><th>Expiry</th><th>Suspend flag</th><th>Check</th></tr>${lines.map((l,i)=>{const r=epinParse(l);
+   return `<tr><td>${i+1}</td><td><code>${esc(r.pinFull)||"–"}</code></td><td>${esc(r.kv.senum||"–")}</td><td>${r.amt!=null?"KES "+r.amt.toLocaleString("en-US"):"–"}<br><span class="note">${esc(r.kv.SCRPREF||"")}</span></td><td>${esc(r.kv.end_date||"–")}</td><td>${esc(r.kv.SUSP_F??"–")}</td><td>${r.issues.length?`<span class="req">${r.issues.map(esc).join("<br>")}</span>`:'<span class="ok-mark">OK</span>'}</td></tr>`}).join("")}</table></div>`;};
+ inp.addEventListener("input",draw);
+ $("#epinFmt .epin-pre").addEventListener("click",e=>{const pre=e.currentTarget;const sel=window.getSelection();
+  const lines=EPIN_SAMPLE.split("\n");const off=sel&&sel.anchorNode&&pre.contains(sel.anchorNode)?pre.textContent.slice(0,sel.anchorOffset).split("\n").length-1:0;
+  inp.value=lines[Math.min(off,lines.length-1)];draw();});
+ draw();
+}
 function flowView(key,startAt){
  const f=FLOWS[key]||PROCS[key];
  $("#view").innerHTML=`<h2 class="view-title">${f.title}</h2><p class="lead">${f.lead}</p><div id="fv"></div>${fieldsTable(f.fields)}`;
  flowViewer($("#fv"),f.steps,key);
  if(startAt){const b=document.querySelectorAll("#fv .step")[startAt];if(b)b.click();}
 }
-V.physical=s=>flowView("physical",s);V.rcv=s=>flowView("rcv",s);V.epin=s=>flowView("epin",s);V.evd=s=>flowView("evd",s);V.returns=()=>flowView("returns");V.transfer=()=>flowView("transfer");
+V.physical=s=>flowView("physical",s);V.rcv=s=>flowView("rcv",s);V.epin=s=>{flowView("epin",s);epinFormat();};V.evd=s=>flowView("evd",s);V.returns=()=>flowView("returns");V.transfer=()=>flowView("transfer");
 V.vouchers=()=>{
  let cur="act";
  $("#view").innerHTML=`<h2 class="view-title">Voucher activation and deactivation</h2><p class="lead">Printed RCV vouchers must be activated before use; unsold vouchers can be switched off after a set period. Both go through the NGVS voucher server.</p><div class="tabs" role="tablist"><button class="tab" role="tab" data-t="act">Activate RCV</button><button class="tab" role="tab" data-t="deact">Deactivate</button></div><div id="fv"></div>`;
@@ -429,7 +491,7 @@ V.errors=()=>{
 };
 V.open=()=>{
  const conf=[["Pickup orders: allocation and GRN","GRN is automatic for pickup, manual for courier","Sales table: allocation auto, GR manual. Stock transfer table: both manual"],["Finance auto-cancel","Unprocessed orders are auto-cancelled","Rule text says “automatically approves” after 48 hours"],["Code POS77503","–","Used for both ROM and CPM being unavailable"],["Activation timeout","ePIN reverts to Sold","RCV is marked Unactivated – should they match?"]];
- const todo=["Serial range as an activation field – required or not","ePIN .txt file layout","Sample invoices for physical, RCV, ePIN and eRCV","Sample return invoice from Airtel","Credit note content and RA integration","RA endpoint for Kenya return invoices","ERP integration details (pending review)","Notifications on invoice generation","ROM data model as a table definition","Meaning of Y / N in the ARM table constraints"];
+ const todo=["Serial range as an activation field – required or not","Sample invoices for physical, RCV, ePIN and eRCV","Sample return invoice from Airtel","Credit note content and RA integration","RA endpoint for Kenya return invoices","ERP integration details (pending review)","Notifications on invoice generation","ROM data model as a table definition","Meaning of Y / N in the ARM table constraints"];
  const done=new Set(JSON.parse(store.get("ps-open")||"[]"));
  $("#view").innerHTML=`<h2 class="view-title">Open points</h2><p class="lead">Where the BRS and the LLD disagree, and what is still to be defined. Ticks are saved in this browser only.</p>
  <section class="block" style="margin-top:0"><h2>BRS and LLD disagree</h2>${conf.map(c=>`<div class="card conf"><h3>${c[0]}</h3><div class="vs"><div class="b"><strong>BRS</strong>${esc(c[1])}</div><div class="l"><strong>LLD</strong>${esc(c[2])}</div></div></div>`).join("")}</section>

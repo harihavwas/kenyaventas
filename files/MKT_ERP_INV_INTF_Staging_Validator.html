@@ -328,6 +328,16 @@ html:not(.in-frame) .sidebar{top:0}
 .doc-grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;max-width:1040px}
 .doc-grid2 .card{max-width:none;margin-bottom:18px}
 @media (max-width:1000px){.doc-grid2{grid-template-columns:1fr}}
+.org-pill{display:inline-block;min-width:44px;text-align:center;font-weight:700;font-size:12px;padding:3px 9px;border-radius:999px;color:#fff;background:var(--k-blue)}
+.org-pill.s{background:var(--k-orange)}.org-pill.p{background:var(--k-muted2)}
+.org-check,.org-form{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 16px;align-items:end}
+.org-check label,.org-form label{display:flex;flex-direction:column;gap:6px;font-size:12.5px;font-weight:600;color:var(--k-muted2)}
+.org-form label.wide{grid-column:1/-1}
+.org-check .doc-search,.org-form .doc-search{flex:none;width:100%;box-sizing:border-box}
+.org-form textarea{resize:vertical;font-family:var(--mono);font-size:12.5px}
+.org-out{font-size:13.5px;color:var(--k-ink);padding:9px 0;line-height:1.6}
+.org-form + .doc-tns{margin-top:14px}
+@media (max-width:760px){.org-check,.org-form{grid-template-columns:1fr}}
 .doc-card{border-top:5px solid var(--k-orange)}
 .doc-grid2 .doc-card:nth-child(2n){border-top-color:var(--k-blue)}
 .doc-card h3{font-family:Montserrat,'Open Sans',sans-serif;font-size:15px;color:var(--k-head);margin-bottom:6px}
@@ -536,8 +546,26 @@ function applyMandatory(checks, row, skipFields) {
 // ---------------------------------------------------------------------
 // Common static-field checks applied to every row of every type
 // ---------------------------------------------------------------------
+// Organization code rule: service items always post to ORGANIZATION_CODE 018;
+// all other virtual products post to 036.
+const SERVICE_ITEM_CODES = ['103541728', '104944688'];
+const ORG_SERVICES = '018', ORG_VIRTUAL = '036';
+const normOrg = v => String(v == null ? '' : v).trim().replace(/^0+(?=\w)/, '').toUpperCase();
+function orgCodeCheck(row) {
+  const code = String(row.ERP_ITEM_CODE || '').trim();
+  if (SERVICE_ITEM_CODES.includes(code)) {
+    const ok = normOrg(row.ORGANIZATION_CODE) === normOrg(ORG_SERVICES);
+    return check('ORGANIZATION_CODE', ok, ORG_SERVICES + ' (service item)', row.ORGANIZATION_CODE || '(blank)',
+      `ERP_ITEM_CODE ${code} is a service item, so it always posts to ORGANIZATION_CODE ${ORG_SERVICES}.`,
+      ok ? '' : `Set ORGANIZATION_CODE to '${ORG_SERVICES}' and reprocess the row (see ERP posting guide \u2192 Org code rules).`);
+  }
+  return check('ORGANIZATION_CODE', true, `${ORG_VIRTUAL} for virtual products; ${ORG_SERVICES} for service items ${SERVICE_ITEM_CODES.join(', ')}`,
+    row.ORGANIZATION_CODE || '(blank)',
+    `Virtual products (ePIN, EVD, e-vouchers, etc.) post to ${ORG_VIRTUAL}. Check this row if ${code || 'the item'} is virtual.`, undefined, true);
+}
 function commonChecks(row, cfg) {
   const c = [];
+  c.push(orgCodeCheck(row));
   c.push(check('OPERATING_UNIT', row.OPERATING_UNIT === '2815', '2815', row.OPERATING_UNIT,
     'OPERATING_UNIT is hard-coded to 2815 in every INSERT branch of the procedure.'));
   c.push(check('ORG_ID', row.ORG_ID === '2815', '2815', row.ORG_ID,
@@ -1470,7 +1498,8 @@ const PAGES2=[
  {key:'DOC-REQ',badge:'REQ',title:'Requirements',sub:'Interfaces, types, rules'},
  {key:'DOC-DB',badge:'DB',title:'ERP integration',sub:'Database links'},
  {key:'DOC-MAP',badge:'MAP',title:'Posting scenarios',sub:'Transaction → tables'},
- {key:'DOC-TBL',badge:'TBL',title:'Table details',sub:'Interface table columns'}
+ {key:'DOC-TBL',badge:'TBL',title:'Table details',sub:'Interface table columns'},
+ {key:'DOC-ORG',badge:'ORG',title:'Org code rules',sub:'018 / 036 + reprocess query'}
 ];
 const sep=document.createElement('li');sep.className='nav-sep';sep.textContent=GROUP_LABEL;nav.appendChild(sep);
 PAGES2.forEach(p=>{const li=document.createElement('li');
@@ -1550,6 +1579,57 @@ const drawTbl=()=>{const t=TABLES.find(x=>x.k===curT);
  q.addEventListener('input',dr);dr();};
 tblSec.querySelector('#tblTabs').addEventListener('click',e=>{const b=e.target.closest('.doc-tab');if(b){curT=b.dataset.t;drawTbl();}});
 drawTbl();
+
+// ---- ORG CODE RULES
+const orgSec=sec('DOC-ORG',head('ERP POSTING GUIDE','Organization code rules','Which ORGANIZATION_CODE a staged line must carry, and how to reprocess rows that ERP rejected because the code was wrong.')+`
+<div class="doc-grid2">
+ <div class="card doc-card"><h3>Services → <code>018</code></h3><p class="sub">These ERP item codes belong to services. They always post to organization code 018, whatever the order type.</p>
+  <div class="ref-table-wrap"><table class="doc-table"><thead><tr><th>ERP_ITEM_CODE</th><th>Category</th><th>ORGANIZATION_CODE</th></tr></thead><tbody>
+  ${SERVICE_ITEM_CODES.map(c=>`<tr><td><code class="col">${c}</code></td><td>Service</td><td><span class="org-pill s">018</span></td></tr>`).join('')}
+  </tbody></table></div></div>
+ <div class="card doc-card"><h3>Other virtual products → <code>036</code></h3><p class="sub">Every other virtual product posts to organization code 036.</p>
+  <ul class="doc-ul"><li>Virtual products include ePIN, EVD and electronic vouchers. For example, Electronic Vouchers (100007533) posts to 036.</li>
+  <li>The two service item codes are the only exception. They go to 018 even though they are not physical stock.</li>
+  <li>Physical products keep the organization code of their stock location.</li></ul></div>
+</div>
+<div class="card doc-card"><h3>Check an item</h3><p class="sub">Enter an ERP item code and say whether it is virtual to see which organization code it must post to.</p>
+ <div class="org-check"><label>ERP_ITEM_CODE<input type="text" class="doc-search" id="orgItem" placeholder="e.g. 103541728" inputmode="numeric"></label>
+ <label>Product<select class="doc-search" id="orgKind"><option value="virtual">Virtual (ePIN, EVD, voucher…)</option><option value="physical">Physical</option></select></label>
+ <div class="org-out" id="orgOut"></div></div>
+ <p class="doc-note" style="margin:10px 0 0">The Validate rows pages apply the same rule: a service item staged with any code other than 018 is reported as an error.</p></div>
+<div class="card doc-card"><h3>Reprocess rows with the corrected code</h3><p class="sub">ERP rows that failed (<code>PROCESS_FLAG = 'E'</code>) are reset to <code>'N'</code> with the error cleared and the right organization code, so the ERP program picks them up again.</p>
+ <div class="org-form">
+  <label class="wide"><span>Transaction numbers <span class="muted" style="font-weight:400">(one per line, or comma separated)</span></span><textarea class="doc-search" id="orgTxn" rows="3" placeholder="2452002119722&#10;2452002119801"></textarea></label>
+  <label>ORGANIZATION_CODE<select class="doc-search" id="orgCode"><option value="018">018 · services</option><option value="036">036 · other virtual products</option></select></label>
+  <label>Transaction date from<input type="text" class="doc-search" id="orgDate" value="14-NOV-26"></label>
+  <label>Operating unit<input type="text" class="doc-search" id="orgOu" value="2815"></label>
+ </div>
+ <div class="doc-tns"><div class="doc-tns-bar"><span>Update query · apps.asi_snd_ar_invoice_stg@ke_asiprod</span><button type="button" class="doc-copy">Copy</button></div><pre id="orgSql"></pre></div>
+ <ul class="doc-ul" style="margin-top:12px">
+  <li>Only rows still in error (<code>process_flag = 'E'</code>) for the given transactions are touched.</li>
+  <li>Run it against production (<code>@ke_asiprod</code>) and <code>COMMIT</code> once the row count matches the transactions you listed.</li>
+  <li>Use 018 for the service items above and 036 for any other virtual product. Rows for both need two separate updates.</li></ul></div>`);
+const orgEsc=v=>String(v).replace(/'/g,"''");
+const drawSql=()=>{
+ const t=orgSec.querySelector('#orgTxn').value.split(/[\s,;]+/).map(x=>x.trim().replace(/^'+|'+$/g,'')).filter(Boolean);
+ const list=t.length?t.map(x=>`'${orgEsc(x)}'`).join(', '):"'', ''";
+ orgSec.querySelector('#orgSql').textContent=
+`update apps.asi_snd_ar_invoice_stg@ke_asiprod
+set PROCESS_FLAG='N', ERROR_MESSAGE='', ORGANIZATION_CODE = '${orgEsc(orgSec.querySelector('#orgCode').value)}'
+where transaction_no in (${list})
+and trunc(transaction_date) >= '${orgEsc(orgSec.querySelector('#orgDate').value.trim()||'14-NOV-26')}'
+and operating_unit = ${orgSec.querySelector('#orgOu').value.trim().replace(/[^0-9]/g,'')||'2815'}
+and process_flag = 'E';`;};
+const drawOrg=()=>{
+ const code=orgSec.querySelector('#orgItem').value.trim(), kind=orgSec.querySelector('#orgKind').value, out=orgSec.querySelector('#orgOut');
+ if(!code){out.innerHTML='<span class="muted">Result appears here.</span>';return;}
+ if(SERVICE_ITEM_CODES.includes(code)){out.innerHTML=`<span class="org-pill s">018</span> <b>${E(code)}</b> is a service item. It always posts to 018.`;orgSec.querySelector('#orgCode').value='018';}
+ else if(kind==='virtual'){out.innerHTML=`<span class="org-pill v">036</span> <b>${E(code)}</b> is a virtual product, so it posts to 036.`;orgSec.querySelector('#orgCode').value='036';}
+ else {out.innerHTML=`<span class="org-pill p">Stock location</span> Physical products keep the organization code of their stock location.`;}
+ drawSql();};
+orgSec.addEventListener('input',e=>{if(e.target.closest('#orgItem,#orgKind'))drawOrg();else drawSql();});
+orgSec.addEventListener('change',e=>{if(e.target.id==='orgKind')drawOrg();else drawSql();});
+drawOrg();drawSql();
 
 // ---- cross links
 main.addEventListener('click',e=>{
